@@ -1,6 +1,7 @@
 # astro-transit-cookbook
 
-Grounded transit interpretation for LLM agents (Zen-Sensei and friends).
+Grounded transit/natal/synastry interpretation for LLM agents (Zen-Sensei
+and friends).
 
 The problem: an LLM asked "what transits are hitting my chart today?" will
 happily invent planets, signs, orbs, and meanings. This tool does the
@@ -10,19 +11,28 @@ so the agent only ever says what the data and the corpus say.
 
 ## What it does
 
-1. **Snapshot** — computes the mechanical facts against the natal chart via
-   `astro_api_client` (library backend, no server):
-   - Transiting body positions (sign, degree, retrograde, speed)
-   - Which **natal house** each transiting body is in (`find_house`)
-   - Active transits vs natal (major aspects, `period_impact` orb_days=7)
-   - Moon phase
+1. **Snapshots** — computes the mechanical facts via `astro_api_client`
+   (library backend, no server):
+   - **Transit** (`build_snapshot`): transiting body positions, which
+     **natal house** each transiting body is in (`find_house`), active
+     transits vs natal (major aspects, `period_impact` orb_days=7,
+     priority-scored), moon phase.
+   - **Natal** (`build_natal_snapshot`): body positions (sign, degree,
+     house, retrograde), natal aspects from the stored chart, moon phase.
+   - **Synastry** (`build_synastry_snapshot`): person A's bodies over
+     person B's houses, plus all cross aspects within orb (the "active"
+     set — synastry is static, no time dimension).
 2. **Cookbook** — looks up pre-written interpretive phrases by exact key:
-   - `transit-sign` → `{body}-{sign}` (e.g. `Saturn-Pisces`)
-   - `transit-house` → `{body}-{house}` (e.g. `Saturn-4`)
-   - `transit-aspect` → `{body}-{aspect}` (e.g. `Saturn-conjunction`)
+   - Transit: `transit-sign` → `{body}-{sign}`, `transit-house` →
+     `{body}-{house}`, `transit-aspect` → `{body}-{aspect}`
+   - Natal: `natal-sign`, `natal-house`, `aspect` (the corpus's natal
+     aspect domain)
+   - Synastry: `synastry-house` → `{body}-{house}` (A's body in B's
+     house), `synastry-aspect` → `{body}-{aspect}`
    - Missing keys are **reported as missing**, never invented.
-3. **Text renderer** — a plain-English block where every sentence traces to a
-   corpus phrase.
+3. **Text renderers** — plain-English blocks where every sentence traces
+   to a corpus phrase (`render_text`, `render_natal_text`,
+   `render_synastry_text`).
 
 ## Install
 
@@ -53,6 +63,14 @@ astro-transit-cookbook text --include-moon-transits
 
 # Point at a different corpus DB
 astro-transit-cookbook text --corpus-db /path/to/astro.db
+
+# Natal snapshot + grounded phrases (JSON or text)
+astro-transit-cookbook natal --person Xephyr
+astro-transit-cookbook natal --person Xephyr --json
+
+# Synastry snapshot + grounded phrases (Person B defaults to Rainy)
+astro-transit-cookbook synastry --person Xephyr --person-b Rainy
+astro-transit-cookbook synastry --person Xephyr --person-b Rainy --json
 ```
 
 Env var: `ASTRO_CORPUS_DB` (default `~/dev/Hg/data/astro.db`).

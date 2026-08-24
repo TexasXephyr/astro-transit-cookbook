@@ -4,9 +4,12 @@ Commands:
   snapshot   -- mechanical transit snapshot (JSON)
   cookbook   -- grounded interpretation phrases (JSON)
   text       -- plain-English grounded block (default)
+  natal      -- natal snapshot + grounded phrases (JSON or text)
+  synastry   -- synastry snapshot + grounded phrases (JSON or text)
 
 All commands accept --person (default Xephyr), --date YYYY-MM-DD (default now,
-America/Los_Angeles), and --time HH:MM:SS.
+America/Los_Angeles), and --time HH:MM:SS. Synastry takes --person-b
+(default Rainy).
 """
 
 from __future__ import annotations
@@ -20,8 +23,14 @@ from zoneinfo import ZoneInfo
 from .core import (
     DEFAULT_PERSON,
     build_cookbook,
+    build_natal_cookbook,
+    build_natal_snapshot,
     build_snapshot,
+    build_synastry_cookbook,
+    build_synastry_snapshot,
     open_corpus,
+    render_natal_text,
+    render_synastry_text,
     render_text,
 )
 
@@ -48,12 +57,44 @@ def _parser() -> argparse.ArgumentParser:
 
     sub.add_parser("snapshot", parents=[common], help="mechanical transit snapshot (JSON)")
     sub.add_parser("text", parents=[common], help="plain-English grounded snapshot + cookbook phrases")
+
+    natal = sub.add_parser("natal", parents=[common], help="natal snapshot + grounded phrases")
+    syn = sub.add_parser("synastry", parents=[common], help="synastry snapshot + grounded phrases")
+    syn.add_argument("--person-b", default="Rainy", help="Person B for synastry (default: Rainy)")
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     when = _parse_when(args)
+
+    if args.command == "natal":
+        snapshot = build_natal_snapshot(person=args.person)
+        conn = open_corpus(args.corpus_db)
+        try:
+            cookbook = build_natal_cookbook(snapshot, conn)
+        finally:
+            conn.close()
+        if args.json:
+            print(json.dumps({"snapshot": snapshot.to_dict(), "cookbook": cookbook},
+                             indent=2, default=str))
+            return 0
+        print(render_natal_text(snapshot, cookbook))
+        return 0
+
+    if args.command == "synastry":
+        snapshot = build_synastry_snapshot(person_a=args.person, person_b=args.person_b)
+        conn = open_corpus(args.corpus_db)
+        try:
+            cookbook = build_synastry_cookbook(snapshot, conn)
+        finally:
+            conn.close()
+        if args.json:
+            print(json.dumps({"snapshot": snapshot.to_dict(), "cookbook": cookbook},
+                             indent=2, default=str))
+            return 0
+        print(render_synastry_text(snapshot, cookbook))
+        return 0
 
     snapshot = build_snapshot(
         person=args.person,
