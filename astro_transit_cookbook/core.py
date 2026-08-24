@@ -17,6 +17,11 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from astro_api_client import AstroClient
+from astro_analyze.scoring import (
+    aspect_priority,
+    compute_planetary_grid_weights,
+    MAJOR_ASPECTS,
+)
 from astro_text.houses import find_house
 from astro_text.luminaries import moon_phase
 
@@ -31,8 +36,6 @@ BODY_PRIORITY = [
     "Jupiter", "Saturn", "Uranus", "Neptune", "Pluto",
     "Chiron", "Mean Node",
 ]
-MAJOR_ASPECTS = {"conjunction", "opposition", "trine", "square", "sextile", "quincunx"}
-ASPECT_WEIGHTS = {"conjunction": 36, "opposition": 30, "trine": 24, "square": 18, "sextile": 12, "quincunx": 10}
 
 
 # ---------------------------------------------------------------------------
@@ -227,19 +230,14 @@ def build_snapshot(
 def _aspect_priority(t_body: str, n_body: str, aspect: str, orb: float, days: int) -> float:
     """Composite priority score for a transit aspect. Higher = more significant.
 
-    Mirrors morning_brief_producer.aspect_priority: aspect weight decayed by
-    orb, luminary bonus for Sun/Moon, applying bonus, and distance-to-exact
-    penalty.
+    Delegates to the centralized astro_analyze.scoring module (single source
+    of truth for the formula and weights). Sign lookups are unavailable here
+    (the snapshot builder passes only body names), so dignity/rulership terms
+    are omitted — matching the original cookbook behavior.
     """
-    import math
-
-    weight = ASPECT_WEIGHTS.get(aspect.lower(), 10)
-    orb_decay = 2.0 * math.exp(0.347 * orb - 0.15 * orb * orb)
-    base = weight * orb_decay
-    luminary = 10 if t_body in ("Sun", "Moon") or n_body in ("Sun", "Moon") else 0
-    applying = 15 if days >= 0 else 0
-    contact = base + luminary + applying
-    return contact / (1 + 0.2 * abs(days) + 0.15 * abs(days) ** 2)
+    return aspect_priority(
+        t_body, "", n_body, "", orb, days, aspect, grid_weight=1.0
+    )
 
 
 # ---------------------------------------------------------------------------
