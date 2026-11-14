@@ -2,6 +2,7 @@
 
 Public API:
 - snapshot(person=..., when=...)  -> TransitSnapshot (json-able dict)
+- rows(snapshot, top=N)           -> position, glyph, priority and phrase (one array)
 - cookbook(snapshot, corpus_db=...) -> dict of grounded interpretive phrases
 - render_text(snapshot, cookbook) -> plain-English block (agent-facing)
 - natal_snapshot(person=...)      -> NatalSnapshot
@@ -18,6 +19,8 @@ from .core import (
     SynastrySnapshot,
     build_snapshot,
     build_cookbook,
+    build_rows,
+    rank_transits,
     build_natal_snapshot,
     build_natal_cookbook,
     build_synastry_snapshot,
@@ -33,6 +36,8 @@ __all__ = [
     "SynastrySnapshot",
     "build_snapshot",
     "build_cookbook",
+    "build_rows",
+    "rank_transits",
     "build_natal_snapshot",
     "build_natal_cookbook",
     "build_synastry_snapshot",

@@ -24,6 +24,7 @@ from astro_analyze.scoring import (
 )
 from astro_text.houses import find_house
 from astro_text.luminaries import moon_phase
+from astro_text.symbols import symbol_for_aspect, symbol_for_body, symbol_for_sign
 
 TZ = ZoneInfo("America/Los_Angeles")
 DEFAULT_PERSON = "Xephyr"
@@ -480,6 +481,170 @@ def build_cookbook(
     if missing:
         cookbook["missing"] = missing
     return cookbook
+
+
+# ---------------------------------------------------------------------------
+# Rows: position, glyph, priority and phrase in one array (ANVIL-0039)
+# ---------------------------------------------------------------------------
+#
+# `snapshot` carries priority and no phrase; `text` carries phrases and no
+# priority, and drops the transits it cannot phrase. A page that shows ranked
+# rows and explains them needs both halves at once, and needs a transit with no
+# corpus phrase to arrive as a *value* rather than as an omission — otherwise
+# the join silently changes the row count and the reader is shown a shorter
+# list than the sky holds.
+#
+# Two closed sets, deliberately tiny: every absent phrase says why it is absent,
+# and the only reason this build can name is that the corpus is silent.
+
+PHRASE_ABSENT = "no_corpus_phrase"
+HOUSE_ABSENT = "no_natal_house"
+DEFAULT_TOP = 20
+
+
+def _glyph(lookup, name: str) -> str:
+    """A glyph from the central tables, or '' when the table does not know it.
+
+    Glyph data lives in astro_data's YAML corpus, not here; a name the table
+    lacks yields '' and the renderer's coverage check reports it rather than a
+    guessed character reaching a page.
+    """
+    if not name:
+        return ""
+    try:
+        return lookup(name) or ""
+    except Exception:
+        return ""
+
+
+def _body_row(body: dict, conn: sqlite3.Connection) -> dict:
+    name = body["name"]
+    sign = body.get("sign") or ""
+    house = body.get("natal_house")
+
+    row = {
+        "name": name,
+        "glyph": _glyph(symbol_for_body, name),
+        "sign": sign,
+        "sign_glyph": _glyph(symbol_for_sign, sign),
+        "sign_degree": body.get("sign_degree"),
+        "natal_house": house,
+        "retrograde": bool(body.get("retrograde")),
+        "speed": body.get("speed"),
+        # Always present; empty means nothing to say, and the paired
+        # `*_absent` key says why.
+        "sign_phrase": "",
+        "house_phrase": "",
+    }
+
+    text = query_corpus(conn, "transit-sign", _sign_key(name, sign)) if sign else None
+    if text:
+        row["sign_phrase"] = text
+    else:
+        row["sign_absent"] = PHRASE_ABSENT
+
+    if house:
+        text = query_corpus(conn, "transit-house", _house_key(name, house))
+        if text:
+            row["house_phrase"] = text
+        else:
+            row["house_absent"] = PHRASE_ABSENT
+    else:
+        # The engine can return a body with no natal house. An empty string
+        # would read as "the corpus is silent"; the house is not there at all.
+        row["house_absent"] = HOUSE_ABSENT
+
+    return row
+
+
+def _transit_row(transit: dict, conn: sqlite3.Connection) -> dict:
+    tb = transit["transiting_body"]
+    nb = transit["natal_body"]
+    aspect = transit["aspect"]
+
+    row = {
+        "transiting_body": tb,
+        "transiting_glyph": _glyph(symbol_for_body, tb),
+        "natal_body": nb,
+        "natal_glyph": _glyph(symbol_for_body, nb),
+        "aspect": aspect,
+        "aspect_glyph": _glyph(symbol_for_aspect, aspect),
+        "orb": transit["orb"],
+        "exact_date": transit.get("exact_date"),
+        "days_to_exact": transit.get("days_to_exact"),
+        "in_effect": transit.get("in_effect"),
+        # Read from the snapshot, never recomputed: the ranking is the engine's.
+        "priority": transit["priority"],
+        "phrase": "",
+    }
+
+    # The corpus keys a transit phrase on the transiting body and aspect alone —
+    # the same key build_cookbook uses — so the two commands cannot disagree
+    # about whether a phrase exists.
+    text = query_corpus(conn, "transit-aspect", _aspect_key(tb, aspect))
+    if text:
+        row["phrase"] = text
+    else:
+        row["phrase_absent"] = PHRASE_ABSENT
+
+    return row
+
+
+def rank_transits(transits: list) -> list:
+    """Descending priority, ties broken by ascending orb — the spec's rule.
+
+    The snapshot builder already sorts on exactly this key, so this is an
+    assertion of the engine's order rather than a second ranking; `build_rows`
+    re-applies it so a caller that hands in an unsorted list still gets the
+    documented order.
+    """
+    return sorted(transits, key=lambda t: (-t["priority"], t["orb"]))
+
+
+def build_rows(
+    snapshot: TransitSnapshot,
+    conn: sqlite3.Connection | None = None,
+    *,
+    top: int = DEFAULT_TOP,
+) -> dict:
+    """Both halves of the transit list in one array.
+
+    Every transit the snapshot holds is present here. A transit the corpus
+    cannot phrase carries ``phrase_absent`` instead of disappearing, and every
+    body carries its sign and house phrases (or the reason one is missing).
+    ``top`` limits the transits to the highest-priority N; ``top=0`` means all.
+
+    The moon is not filtered: it is one of the transiting bodies and its rows
+    carry priorities like any other. `text` keeps its own filter for its own
+    callers; this command is the page's feed and shows what the sky holds.
+    """
+    conn = conn or open_corpus()
+    bodies = [_body_row(b, conn) for b in snapshot.bodies]
+    ranked = rank_transits([_transit_row(t, conn) for t in snapshot.active_transits])
+    available = len(ranked)
+    returned = ranked if not top else ranked[:top]
+
+    phrased = len([r for r in ranked if r["phrase"]])
+    absent = len([r for r in ranked if not r["phrase"]])
+
+    return {
+        "person": snapshot.person,
+        "observed_at": snapshot.observed_at,
+        "chart_id": snapshot.chart_id,
+        "moon": snapshot.moon,
+        "counts": {
+            "bodies": len(bodies),
+            "bodies_with_both_phrases": len(
+                [b for b in bodies if b["sign_phrase"] and b["house_phrase"]]
+            ),
+            "transits_available": available,
+            "transits_returned": len(returned),
+            "transits_phrased": phrased,
+            "transits_phrase_absent": absent,
+        },
+        "bodies": bodies,
+        "transits": returned,
+    }
 
 
 def build_natal_cookbook(

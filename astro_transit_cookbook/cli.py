@@ -2,6 +2,7 @@
 
 Commands:
   snapshot   -- mechanical transit snapshot (JSON)
+  rows       -- position, glyph, priority and phrase in one array (JSON)
   cookbook   -- grounded interpretation phrases (JSON)
   text       -- plain-English grounded block (default)
   natal      -- natal snapshot + grounded phrases (JSON or text)
@@ -22,7 +23,9 @@ from zoneinfo import ZoneInfo
 
 from .core import (
     DEFAULT_PERSON,
+    DEFAULT_TOP,
     build_cookbook,
+    build_rows,
     build_natal_cookbook,
     build_natal_snapshot,
     build_snapshot,
@@ -57,6 +60,15 @@ def _parser() -> argparse.ArgumentParser:
 
     sub.add_parser("snapshot", parents=[common], help="mechanical transit snapshot (JSON)")
     sub.add_parser("text", parents=[common], help="plain-English grounded snapshot + cookbook phrases")
+
+    # `rows` carries both halves — priority from the snapshot, phrase from the
+    # corpus — so a page can rank and explain in one read. It is always JSON,
+    # and its cap is --top; --max-transits belongs to snapshot and text and is
+    # not consulted here.
+    rows = sub.add_parser("rows", parents=[common],
+                          help="position, glyph, priority and phrase in one JSON array")
+    rows.add_argument("--top", type=int, default=DEFAULT_TOP,
+                      help=f"highest-priority N transits (default: {DEFAULT_TOP}; 0 = all)")
 
     natal = sub.add_parser("natal", parents=[common], help="natal snapshot + grounded phrases")
     syn = sub.add_parser("synastry", parents=[common], help="synastry snapshot + grounded phrases")
@@ -99,11 +111,23 @@ def main(argv: list[str] | None = None) -> int:
     snapshot = build_snapshot(
         person=args.person,
         when=when,
-        max_transits=args.max_transits if args.max_transits else None,
+        # rows is capped by --top, not by snapshot/text's --max-transits; a page
+        # that asked for twenty rows must not be handed the CLI's default eight.
+        max_transits=(None if args.command == "rows"
+                      else (args.max_transits if args.max_transits else None)),
     )
 
     if args.command == "snapshot":
         print(json.dumps(snapshot.to_dict(), indent=2, default=str))
+        return 0
+
+    if args.command == "rows":
+        conn = open_corpus(args.corpus_db)
+        try:
+            payload = build_rows(snapshot, conn, top=args.top)
+        finally:
+            conn.close()
+        print(json.dumps(payload, indent=2, default=str))
         return 0
 
     # text: snapshot + cookbook + rendered block
